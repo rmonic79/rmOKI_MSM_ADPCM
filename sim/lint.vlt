@@ -1,0 +1,42 @@
+// This file is part of rmOKI_MSM_ADPCM, the OKI MSM5205 / MSM5218 / MSM6258 / MSM6295 / MSM6585 ADPCM speech chips in SystemVerilog.
+// Copyright (c) 2026 Umberto Parisi (rmonic79)
+//
+// rmOKI_MSM_ADPCM is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
+// License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any
+// later version. It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+// implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for
+// more details: LICENSE in the root of the repository, or <https://www.gnu.org/licenses/>.
+//
+// A commercial license, for use without the obligations of the GPL (for example in closed-source products), is
+// available from the author, who can also be contacted for other licensing needs.
+
+// sim/lint.vlt - lint warnings (Verilator -Wall) that are NOT defects, with the reason.
+// The file patterns carry no directory: Verilator prints the included files with the include path
+// repeated (../rtl\../rtl\file on Windows), so only the file name is matched.
+`verilator_config
+// the save state: every module reads a fixed slice of ss_di, the bits outside the slice belong to other modules
+lint_off -rule UNUSEDSIGNAL -file "*rtl*" -match "*'ss_di'*"
+// default constants of the package, used only by some variants
+lint_off -rule UNUSEDPARAM -file "*rmOKIADPCM_pkg.sv"
+lint_off -rule UNUSEDSIGNAL -file "*rmOKIADPCM_pkg.sv"
+lint_off -rule UNUSEDSIGNAL -file "*rmOKIADPCM_ss.svh"
+// the field counts of the save-state groups (SSF_*_N) are the contract of docs/13 section 4.10.2: every shell
+// instantiates only the groups it has, so the counts of the other groups are unused in that shell
+lint_off -rule UNUSEDPARAM -file "*rmOKIADPCM_ss.svh"
+// parameters with a single realised value, kept in the list for the contract (SPECIFICATION section 3)
+lint_off -rule UNUSEDPARAM -file "*rtl*" -match "*'P6258_*'*"
+lint_off -rule UNUSEDPARAM -file "*rtl*" -match "*'P6295_*'*"
+lint_off -rule UNUSEDPARAM -file "*rtl*" -match "*'P5218_*'*"
+lint_off -rule UNUSEDPARAM -file "*rtl*" -match "*'SSW'*"
+lint_off -rule UNUSEDPARAM -file "*rtl*" -match "*'P_SIGNED'*"
+// the per-channel generate loops use the genvar c, and the always blocks of the same modules use a loop
+// variable also named c: both are compile-time indices, nothing is hidden at run time
+lint_off -rule VARHIDDEN -file "*rmOKIADPCM_core.sv" -match "*'c'*"
+lint_off -rule VARHIDDEN -file "*rmOKI_6295_voice.sv" -match "*'c'*"
+// mode3_i is the run-time 4B/3B pin: a core compiled with P_MODE fixed to one mode does not read it
+lint_off -rule UNUSEDSIGNAL -file "*rmOKIADPCM_core.sv" -match "*'mode3_i'*"
+// lint-only wrappers: one file with several modules, and the save-state address at its widest
+lint_off -rule DECLFILENAME -file "*lint_wrap.sv"
+lint_off -rule UNUSEDSIGNAL -file "*lint_wrap.sv"
+// bench wrapper: the save-state address is exposed at its widest and the 5218 output enable is observed but not used
+lint_off -rule UNUSEDSIGNAL -file "*rm_t1.sv"
