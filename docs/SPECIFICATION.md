@@ -697,7 +697,7 @@ with `P_CEN_MULT = 2`; `SSW` follows).
 | Group | Fields | Bits |
 |---|---|---|
 | **A - timing** | `fs_cnt` 10, `vck` 1, `mck` 1, `mck_half` 1, `nib_sel` 1, `mode` 2, `mck_phase_cnt` 3 | **19** |
-| **B - bus** (`P6258_STATUS_MAP = 94`, **without** the 2 status bits of 1987) | `cs_n` / `rd_n` / `wr_n` synchronisers 6, `wr_q3` / `rd_q3` 2, `d_in_lat` 8, `d_out` 8, commands 3, `ptr` 5, `ac` synchroniser 2, `dc_lat` 1 | **35** |
+| **B - bus** (`P6258_STATUS_MAP = 94`, **without** the 2 status bits of 1987) | `cs_n` / `rd_n` / `wr_n` synchronisers 6, `wr_q3` / `cs_q3` 2 (since 1.1; `wr_q3` / `rd_q3` before), `d_in_lat` 8, `d_out` 8, commands 3, `ptr` 5, `ac` synchroniser 2, `dc_lat` 1 | **35** |
 | **C - serial paths** (`P_SER_EN = 1`) | `adsi_sr` 12, `sick` synchroniser plus edge 3, `pcm_in` 12, `daso_sr` 12, `sock_div` 4, `sock` 1, `sock_bit` 4 | **48** |
 | **D - stand-alone** (`P6258_SA = 1`, `P6258_MEM = SRAM_ROM`, `P6258_PTR_PER_CHANNEL = 0`) | **`iram_addr` 208** (16 x 13, **not** 16 x 21), `cnt_hi` 13, **`cnt_lo` 8** (**separate** counter), `sfr` 18, `sfr_cnt` 5, `fst` 8, `ca_lat` 3, `a_out` 19, `stsp` / `pause` / `frst` synchronisers 9, `pause_state` 1, `hz2_cnt` 12, `hz2` 1, `vds_cnt` 8, `vds_prev` 12, `vds_lag` 10, `mem_fsm` 2 | **337** |
 
@@ -710,7 +710,7 @@ with `P_CEN_MULT = 2`; `SSW` follows).
 | timing | `smp_cnt` 8, `irst` 1 | **9** |
 | ROM fetch | `slot_fsm` 4, `rom_lat_cnt` 3, `a_out` 18, `fetch_ch` 2 | **27** |
 | voice table and commands | `tab_state` 3, `phrase_lat` 7, `seq_state` 1 | **11** |
-| bus | `cs_n` / `rd_n` / `wr_n` synchronisers 6, `wr_q3` / `rd_q3` 2, `i_lat` 8, `d_out` 4, `reset_n` synchroniser 2 | **22** |
+| bus | `cs_n` / `rd_n` / `wr_n` synchronisers 6, `wr_q3` / `cs_q3` 2 (since 1.1; `wr_q3` / `rd_q3` before), `i_lat` 8, `d_out` 4, `reset_n` synchroniser 2 | **22** |
 
 #### 3.6.4 The totals - `[COMPUTED]`, each one the sum of the rows above
 

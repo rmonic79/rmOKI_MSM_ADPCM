@@ -349,6 +349,13 @@ shortens the time"); 3 = "two times the sampling period minus tMH".
 | `tDWH` | 150 ns min | **30 ns** | same: 2.9 cycles, data may vanish **3 cycles** after the `WR` rise (section 1.6) |
 | `fDUTY` | absent | 40/50/60 % | outside the boundary (section 0.1) |
 
+**`[CORRECTED in 1.1]` `tCW` = 0 on the 6258: `CS` may rise together with `WR`.** The table above asks to tolerate the
+worst case (0 ns), but the RTL read `cs_n` in the first sample with `wr_n` high: a CPU that releases `CS` and `WR` in
+the same clock lost the write (`[MEASURED]` START command lost with `cs_n` held for 0 edges, taken from 1 upwards). Now
+the level of `cs_n` in the **last sample in which `wr_n` was low** counts (`cs_q3`, in the place of `rd_q3`, which was
+not used: same flip-flop, same save-state field), as on the 6295 (section 2.10). The instant of the command is
+unchanged; data and `D/C` are sampled in the same clock as before (the data has to hold for 3 edges).
+
 ### 1.5.2 Consistency of the numbers - checks that hold
 
 `[COMPUTED]`, to be RTL asserts: (1) `tMH + tML` = **250.0 µs** = **two sampling periods** at 8 kHz, i.e. `MCK = fs/2`
@@ -385,6 +392,8 @@ read data is the output register.
 The bus is **asynchronous** to `cen_osc`. Five mandatory rules:
 1. **Two register stages** on `cs_n`, `rd_n`, `wr_n` at 96 MHz without `cen`; a third for the edge:
    `wr_rise = wr_q2 & ~wr_q3`.
+   Since 1.1 a third register on `cs_n` (`cs_q3`) gives the level of `CS` with `WR` still low: the write counts with
+   `wr_rise && !cs_q3` (section 1.5.1), no longer with `!cs_q2`.
 2. **Data and `D/C` are sampled, not synchronised**: `if (wr_rise && !cs_q2) data <= d_i;` with `d_i` unsynchronised,
    legal because the data is stable `tDWS` = 100 ns (9.6 cycles) before the `WR` rise and `tDWH` = 30 ns (2.9 cycles)
    after (`[COMPUTED]` section 1.5).
@@ -851,7 +860,7 @@ and **A-boundary** of the 6258:
 | # | State | Bits | Purpose | Where |
 |---|---|---|---|---|
 | B1 | synchronisers `cs_n`, `rd_n`, `wr_n` | **6** | 2 stages each at 96 MHz (section 1.6.1) | `REG` |
-| B2 | `wr_q3`, `rd_q3` | **2** | third stage, edge detection | `REG` |
+| B2 | `wr_q3`, `cs_q3` | **2** | third stage: edge of `WR`; level of `CS` with `WR` still low (since 1.1, section 1.5.1; `rd_q3`, unused, before) | `REG` |
 | B3 | `d_in_lat` | **8** | data captured on the `WR` rise | `REG` |
 | B4 | `d_out` | **8** | output register, updated continuously (section 1.6.1 point 5) | `REG` |
 | B5 | `cmd_sp`, `cmd_play`, `cmd_rec` | **3** | command bits as one-cycle-delayed pulses | `REG` |
@@ -1233,6 +1242,14 @@ different at every replay**: hence `CENTRO_E_INDICE` (section 2.11), `[ASSUMED]`
 end: an "**Address Compare**" block exists (`[94]` p. 65) but is tied to `BUSY` by no page: `P6295_END_STOPS_BUSY` =
 **1**.
 
+**`[CORRECTED in 1.1]` A phrase that ends at the last byte of the ROM (`0x3FFFF`).** The end test is
+`cur_addr > end_addr` on 18 bits: after the byte at `0x3FFFF` the address wrapped to 0 and the test never fired
+(`[MEASURED]` phrase `0x3FFF0`-`0x3FFFF`: 527,000 nibbles decoded in 527,000 samples, busy still 1). Now, once the byte
+at `0x3FFFF` is read, the address stays there and bit 0 of the end address is cleared (`0x3FFFE`), so the test fires as
+for any other end (`[MEASURED]` 32 nibbles, then busy 0). No register is added. The pointer increment is **one**, on the
+address in use (`ra_inc = {1'b0, rom_addr} + 1`), shared by the four channel pointers and the table pointer; its carry
+is "last byte of the ROM".
+
 ### 2.7.3 The samples in ROM
 
 `[READ]` `[94]` p. 74: 2 samples per byte; "**Data arrangement proceeds from higher rank bits (`D4~D7`) to lower rank
@@ -1289,6 +1306,14 @@ Printed `SS` tables (`SS` = H / L): 1.056 MHz 8 / **6.5** kHz, 4.224 MHz 32 / 25
 `data_read <= d[7:0]` at k+5, both registered; `P6295_ROM_LAT` = **5** `cen_osc` periods (`[ASSUMED]` the exact
 latency, not a margin).
 
+**`[CHOICE, 1.1]` A slow host ROM (`rom_ok`).** `rom_ok` is not a pin: the real chip only has `tAD`. If `rom_ok` is still
+low when the `P6295_ROM_LAT` periods are over, **the time of the chip stands still** until it rises: sample counter,
+slots, sample boundaries, `BUSY` delay, start of the turn (`cen_i = cen & ~rom_wait`). No slot is skipped and no old
+byte is used again; the sound slows down for the length of the wait. With `rom_ok` high within `P6295_ROM_LAT` periods
+nothing changes, and with `rom_ok` tied to 1 the logic is pruned. Before 1.1 (`[MEASURED]`) a wait of 3 periods across
+the slot of another channel made that channel skip its read and decode the same byte twice. In 1.1: 1,056 runs (waits of
+1, 3, 12 and 140 periods at each of the 132 positions of the sample), nibbles always in order on both channels.
+
 ### 2.8.3 When, inside the sampling period, it reads - `[UNKNOWN]`
 
 `[READ]` (absence, 28 pages): **neither the read instant inside the period nor the channel order is printed**; no ROM
@@ -1313,6 +1338,17 @@ channels active. **`[ARBITRATION B2/B7]` Decided: the decoding instant.**
 `[ASSUMED]` **30** is the first legal instant; `[COMPUTED]` **no decode reads `byte_buf[ch]` in the cycle it is
 written**: the fetch (`cen_osc`) / turn (`clk`) race **cannot exist**. `snd_out` is written in the turn's **last**
 cycle (section 2.13.1): the output instant is **derived**, and the sample values do not change.
+
+**`[CORRECTED in 1.1]` The exact instant of the start of the turn.** Up to 1.0 the turn started with the `cen` that
+*brings* the counter to 30, one fosc period **before** the clock that writes `byte_buf` of the last slot (24 + 5 + 1:
+the byte is written with the `cen` that *closes* period 30). Channel 4 reaches its decode 63 `clk` cycles after the
+start of the turn: with up to 63 `clk` cycles per fosc period it found the byte already written, from 64 upwards it
+read the previous byte. `[MEASURED]` (256-byte phrase on channel 4): at 1, 21, 38, 39, 45, 46, 48 and 63 cycles per
+period the 256 high nibbles are in order; at 64, 65, 96 and 97 they come from the previous byte 255 times out of 256;
+low nibbles and channel 1 always in order. Now the turn starts with the `cen` that **closes** period `P6295_DEC_T0`,
+the same clock that writes `byte_buf` of the last slot: every decode finds the byte just read at any `clk` / fosc
+ratio (256 of 256 at every ratio). The elaboration constraint is unchanged. The output is updated one fosc period
+later than in 1.0; the sequence of sample values is the same.
 
 ### 2.8.4 Start and stop under the sample - the two figures
 
@@ -1395,6 +1431,16 @@ probe**, because at `0h` a wrong recentring is invisible: *a **mute** channel at
 2048`, **not 128*** (gates in `docs/14-verification.md`, invariant **A18**). **Filled by**: two channels, same phrase and
 attenuation (double = law 0 or 3, same = law 1), then two at full scale (stops = 0 or 2, wraps = 3): two runs.
 
+**`[CHOICE, 1.1]` The mix before the limit: `snd_mix`.** What the real chip does when the sum of the voices exceeds 12 bits
+is `[UNKNOWN]` (this section); with the default law the sum is limited to +2047 / -2048, and in real use two or more voices
+overlapping reach that limit (`[MEASURED]` by a user on a game: about 2 % of the output samples at full scale, all of them
+with two or more voices active, none with one voice). The shell therefore also gives `snd_mix[13:0]`, signed, 0 at rest: the
+value of the mix law **before** the limit, held like `snd` and updated in the same clock. `snd` is always the limited and
+recentred value of `snd_mix`; a host mixer with more headroom than the 12-bit DAC takes `snd_mix`. One 14-bit register,
+appended to the save-state map (561 bits, still 21 words: earlier save states load, and `snd_mix` is right from the next
+sample). `[MEASURED]` (`make test_edge`, point 5): `snd` equal to the limit of `snd_mix` at every clock; with one voice at
+full scale `snd_mix` stays within 12 bits, with four it goes from -8192 to +8188.
+
 ### 2.9.4 Predictor overflow - `[UNKNOWN]`, and where NOT to take it from
 
 `[READ]` (absence): nothing on 6295 overflow; the `[87]` p. 46 compatibility with 5218/6258 (chips **with** protection)
@@ -1435,6 +1481,14 @@ constraint anyway). `[READ]` p. 69: `WR` and `RD` lie **inside one low `CS` puls
 `WR`, `I0~I7`, `RD`, `I0~I3`, `A0~A17`, `D0~D7`). **No wait states**: busy is read on request, never blocking.
 **Sampling as in section 1.6.1**: `tSI` = `tHI` = 7.7 cycles (tighter than the 6258's 100 ns, still ample); `I0~I3`
 from a register, `rd_n` drives only `i_oe` (11.5 cycles of margin).
+
+**`[CORRECTED in 1.1]` `tCWH` = 0: `CS` may rise together with `WR`.** Up to 1.0 the RTL wanted `cs_n` still low in the
+first sample with `wr_n` high: a CPU that releases `CS` and `WR` in the same clock lost the write (`[MEASURED]` always
+lost, first and second byte of the command). Now the write counts if `cs_n` was low in the **last sample in which
+`wr_n` was low** (`cs_q3`: `cs_q[1]` of one clock before, as `wr_q3` is of `wr_q[1]`). `cs_q3` takes the place of the
+third stage of `rd_n`, which was not used: same flip-flops, same save-state map. The instant at which the command is
+taken is unchanged: the data is sampled two `clk` cycles after the first sample with `wr_n` high, so it has to hold for
+3 `clk` edges (`[MEASURED]`); `tHI` = 80 ns guarantees it with `clk` from 37.5 MHz upwards.
 
 ## 2.11 Reset of the 6295
 
@@ -1542,7 +1596,7 @@ Same rule as section 1.13; **four** of everything. **`[ARBITRATION B4]` Total 53
 | E19 | `seq_state` | **1** | `WAIT_1st` / `WAIT_2nd` (section 2.4.1) | `REG` |
 | | *(voice table and commands)* | **11** | | |
 | E20 | synchronisers `cs_n`, `rd_n`, `wr_n` (2 stages) | **6** | section 1.6.1 point 1 | `REG` |
-| E20b | `wr_q3`, `rd_q3` | **2** | edge detection | `REG` |
+| E20b | `wr_q3`, `cs_q3` | **2** | third stage: edge of `WR`; level of `CS` with `WR` still low (since 1.1, section 2.10; `rd_q3`, unused, before) | `REG` |
 | E20c | `i_lat` | **8** | byte captured on the `WR` rise | `REG` |
 | E20d | `d_out` | **4** | the four busy bits on `I0~I3` | `REG` |
 | E20e | synchroniser `reset_n` | **2** | `[ARBITRATION B11]` | `REG` |

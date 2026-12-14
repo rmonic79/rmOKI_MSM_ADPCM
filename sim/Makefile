@@ -12,6 +12,9 @@
 
 # sim/Makefile - the T1 bench (manufacturer gates and bench invariants, no reference model) and the lint.
 #   make test   builds the bench with Verilator and runs it (22 checks, a few seconds)
+#   make test_edge   builds and runs the two edge-case gates added in 1.1 (MSM6295: channel 4 at every clk / fosc ratio,
+#               a phrase ending at the last byte of the ROM, a late rom_ok, CS rising together with WR; MSM6258: CS rising
+#               together with WR); about a minute, exits non-zero on any FAIL
 #   make lint   Verilator -Wall on every shell and on the lint-only wrappers, with the waivers of lint.vlt
 #   make clean
 # RM_BANCO is defined HERE and only here (SPECIFICATION section 3.7): a bench may compile the degenerate
@@ -30,8 +33,13 @@ LINTFLAGS := --lint-only -Wall --no-std --no-std-waiver -I$(RTL_DIR)
 VFLAGS    := --cc --exe --build -j 0 -O3 -Wall -Wno-fatal -Wno-PINCONNECTEMPTY --no-timing --timescale 1ns/1ps \
              -I$(RTL_DIR) -DRM_BANCO -CFLAGS "-O2 -std=c++17" -LDFLAGS "-static -static-libgcc -static-libstdc++" \
              --top-module rm_t1 --prefix Vrm_t1
+EFLAGS    := --cc --exe --build -j 0 -O3 -Wno-fatal -Wno-lint -Wno-style --no-timing --timescale 1ns/1ps \
+             --x-assign 0 --x-initial 0 -I$(RTL_DIR) -CFLAGS "-O2 -std=c++17" -LDFLAGS "-static -static-libgcc -static-libstdc++"
+RTL_6295  := $(RTL_DIR)/rmOKIADPCM_pkg.sv $(RTL_DIR)/rmOKIADPCM_core.sv $(RTL_DIR)/rmOKI_6295_voice.sv $(RTL_DIR)/rmMSM6295.sv
+RTL_6258  := $(RTL_DIR)/rmOKIADPCM_pkg.sv $(RTL_DIR)/rmOKIADPCM_core.sv $(RTL_DIR)/rmOKIADPCM_tick.sv $(RTL_DIR)/rmOKIADPCM_enc.sv \
+             $(RTL_DIR)/rmOKI_ser.sv $(RTL_DIR)/rmOKI_6258_bus.sv $(RTL_DIR)/rmOKI_6258_mem.sv $(RTL_DIR)/rmMSM6258.sv
 
-.PHONY: test build lint clean
+.PHONY: test test_edge build lint clean
 
 test: obj_dir/Vrm_t1
 	./obj_dir/Vrm_t1
@@ -41,9 +49,18 @@ build: obj_dir/Vrm_t1
 obj_dir/Vrm_t1: $(RTL) rm_t1.sv tb_t1.cpp lint.vlt
 	$(VERILATOR) $(VFLAGS) --Mdir obj_dir lint.vlt $(RTL) rm_t1.sv tb_t1.cpp
 
+test_edge: obj_edge6295/Vrm_edge6295 obj_edge6258/Vrm_edge6258
+	@rc=0; ./obj_edge6295/Vrm_edge6295 || rc=1; ./obj_edge6258/Vrm_edge6258 || rc=1; exit $$rc
+
+obj_edge6295/Vrm_edge6295: $(RTL_6295) rm_edge6295.sv tb_edge6295.cpp
+	$(VERILATOR) $(EFLAGS) --top-module rm_edge6295 --Mdir obj_edge6295 $(RTL_6295) rm_edge6295.sv tb_edge6295.cpp
+
+obj_edge6258/Vrm_edge6258: $(RTL_6258) rm_edge6258.sv tb_edge6258.cpp
+	$(VERILATOR) $(EFLAGS) --top-module rm_edge6258 --Mdir obj_edge6258 $(RTL_6258) rm_edge6258.sv tb_edge6258.cpp
+
 lint:
 	for top in $(SHELLS); do echo "== lint $$top"; $(VERILATOR) $(LINTFLAGS) lint.vlt $(RTL_LINT) --top-module $$top || exit 1; done
 	for top in $(WRAPS); do echo "== lint $$top"; $(VERILATOR) $(LINTFLAGS) -Wno-PINCONNECTEMPTY lint.vlt $(RTL_LINT) lint_wrap.sv --top-module $$top || exit 1; done
 
 clean:
-	rm -rf obj_dir
+	rm -rf obj_dir obj_edge6295 obj_edge6258

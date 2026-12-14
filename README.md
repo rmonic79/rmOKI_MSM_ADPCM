@@ -1,6 +1,6 @@
 # rmOKI_MSM_ADPCM — the OKI MSM ADPCM speech chips in SystemVerilog
 
-![version](https://img.shields.io/badge/version-1.0-blue) [![license](https://img.shields.io/badge/license-GPL--3.0--or--later-green)](LICENSE)
+![version](https://img.shields.io/badge/version-1.1-blue) [![license](https://img.shields.io/badge/license-GPL--3.0--or--later-green)](LICENSE)
 
 A from-scratch FPGA implementation of OKI's 4-bit ADPCM speech family — **MSM5205, MSM5218,
 MSM6258 (CPU and stand-alone versions), MSM6295 and MSM6585** — written from the manufacturer's
@@ -38,6 +38,13 @@ Save states are inside the chip, not bolted on from outside: the whole machine s
 reachable through the chip's own ports, and a save taken mid-stream and restored into a fresh
 instance reproduces the following samples bit for bit (bench checks I8a and I8b).
 
+**Release 1.1** corrects four edge cases of the MSM6295 and one of the MSM6258; the corrections add no register and keep
+the save-state map: channel 4 read the previous byte when the host clock ran 64 or more cycles per chip clock
+period; a phrase ending at the last byte of the ROM never ended; a late `rom_ok` made a channel skip a read; a
+write was lost when `CS` rose together with `WR` (both chips; the data books allow it). The MSM6295 output is
+updated one chip clock period later than in 1.0, with the same sample values. The MSM6295 also gains the output
+`snd_mix`, the mix of the four voices before the 12-bit limit. Details in `STATUS.md`, section 5.
+
 ## Size and speed
 
 Measured with Quartus Prime 17.0 for a Cyclone V `5CSEBA6U23I7` at **96 MHz**, per entity, with
@@ -51,12 +58,12 @@ wrapper total is in brackets.
 | `m5205full` | MSM5205, every pin | 123.3 (192) | 134 | 0 | 0 | +3.582 / +3.631 ns |
 | `m5218` | MSM5218, synthesis and analysis, serial paths | 231.2 (316) | 225 | 0 | 0 | +2.395 / +2.116 ns |
 | `m6585` | MSM6585 | 120.1 (186) | 143 | 0 | 0 | +4.604 / +4.652 ns |
-| `m6258cpu` | MSM6258 CPU version, serial paths | 261.4 (376) | 251 | 0 | 0 | +3.164 / +3.242 ns |
-| `m6258` | MSM6258 stand-alone, SRAM/ROM memory, encoder | 606.4 (731) | 612 | 0 | 0 | +3.070 / +2.908 ns |
-| `m6295` | MSM6295, four channels, saturating predictor | 948.4 (1,077) | 715 | **0** | **0** | +2.001 / +1.917 ns |
+| `m6258cpu` | MSM6258 CPU version, serial paths | 262.3 (376) | 247 | 0 | 0 | +3.278 / +3.279 ns |
+| `m6258` | MSM6258 stand-alone, SRAM/ROM memory, encoder | 603.4 (727) | 601 | 0 | 0 | +3.522 / +3.439 ns |
+| `m6295` | MSM6295, four channels, saturating predictor | 911.4 (1,042) | 724 | **0** | **0** | +2.201 / +2.102 ns |
 
-The `m6295` row is the build of 2026-11-17; the other six were recompiled on 2026-11-25 on the published RTL and
-reproduce their earlier numbers to the decimal.
+The `m6295`, `m6258cpu` and `m6258` rows are the builds of 2026-12-14 on the RTL of release 1.1 (in 1.0: 948.4,
+261.4 and 606.4 ALMs); the other four are the builds of 2026-11-25, and release 1.1 does not touch their RTL.
 
 The step table, the index table and the attenuation coefficients are packed constant vectors
 read bit by bit, never arrays; the attenuator of the 6295 is a Horner loop on one adder; the
@@ -142,6 +149,11 @@ seconds, with the source of every expected value written beside it (`sim/README.
 - the 5218 analysis side: a PCM ramp through the serial input is reproduced by the synthesis
   within 10 units, and the serial output carries 12 bits per period equal to the sample.
 
+Since 1.1 two more self-contained gates (`make test_edge`) cover the edge cases corrected in that release: on the
+MSM6295, channel 1 and channel 4 decoding in order with 1 to 97 host clock cycles per chip clock period, a phrase
+ending at the last byte of the ROM, a late `rom_ok` at every position of the sample, and the holds of `CS` and of the
+data after the rise of `WR`; on the MSM6258, the same holds on the START command.
+
 **During development** the core was also compared sample by sample with the black-box
 references: zero mismatches over thousands of samples on the 5205, the 6258 and the 6295, and
 corner cases of the 6295 (restart on a busy channel, start during a table read, table read
@@ -158,6 +170,7 @@ the 6585 and the 6258 are verified in simulation only.
 ```sh
 cd sim
 make test     # Verilator: builds the T1 bench and runs the 22 checks
+make test_edge  # the two edge-case gates of 1.1 (MSM6295, MSM6258), about a minute
 make lint     # Verilator -Wall on the five shells and the lint-only wrappers: 0 warnings
 ```
 
@@ -174,7 +187,8 @@ Instantiate the shell of the chip you need (`rmMSM5205`, `rmMSM5218`, `rmMSM6258
   the 6258); `rst` is the synchronous system reset; the chip's own reset pin is a separate input
   with the polarity of the real pin.
 - `snd[11:0]` is the DAC value in natural binary (2048 at rest), `snd_sample` the strobe of a new
-  sample; the real pins are present with their names (`vck`, `mck`, `playm`, `recm`, `ovf`,
+  sample; on the 6295, `snd_mix[13:0]` (since 1.1) is the sum of the four voices before the 12-bit limit, signed, 0 at
+  rest, for a mixer with more headroom than the DAC: overlapping voices reach the limit of `snd` in real use; the real pins are present with their names (`vck`, `mck`, `playm`, `recm`, `ovf`,
   `sock`, `so`, `daso`, `scon_n`, `ibus_*`, `rom_*`, `a_out`, `we_n`, …).
 - the 6295 reads its ROM through `rom_addr[17:0]` / `rom_data[7:0]` / `rom_ok`: the host must
   answer within the access time of the real part (5 periods of fosc); `rom_ok` low stretches the
@@ -195,7 +209,8 @@ references and not measured on a real chip; `STATUS.md` section 4 lists every su
 
 ```
 rtl/        16 files: the core, its blocks, the five shells, the parametric top, the two headers
-sim/        the self-contained bench (tb_t1.cpp, rm_t1.sv), the lint waivers and wrappers, Makefile
+sim/        the self-contained bench (tb_t1.cpp, rm_t1.sv), the edge-case gates (tb_edge6295.cpp, tb_edge6258.cpp),
+            the lint waivers and wrappers, Makefile
 quartus/    seven measurement projects, one folder each, with the registered wrapper
 docs/       the specification, the sources, the measured step table and its gate, the delivery notes
 LICENSE     GPL-3.0-or-later

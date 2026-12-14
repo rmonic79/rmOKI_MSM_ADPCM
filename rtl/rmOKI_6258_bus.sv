@@ -171,7 +171,7 @@ module rmOKI_6258_bus
     logic [1:0]    mode;          // A9
     logic [2:0]    mck_phase_cnt; // A10
     logic [1:0]    cs_q, rd_q, wr_q;   // B1
-    logic          wr_q3, rd_q3;  // B2
+    logic          wr_q3, cs_q3;  // B2
     logic [7:0]    d_in_lat;      // B3
     logic [7:0]    d_out;         // B4
     logic [2:0]    cmd;           // B5: {rec, play, sp}
@@ -215,7 +215,9 @@ module rmOKI_6258_bus
 
     // ------------------------------------------------------------------ bus: synchronisers and edges
     wire wr_rise = wr_q[1] & ~wr_q3;                          // rising edge of WR (active low: it goes back to 1)
-    wire wr_ok   = wr_rise & (P6258_CS_GATES_WR ? ~cs_q[1] : 1'b1) & ~sa_en;
+    // CS counts with the level it had in the last sample with WR low: CS may rise together with WR (tCW = 0 ns in the
+    // 1994 data book, docs/12 section 1.5.1). cs_q3 is cs_q[1] of one clock before, as wr_q3 is of wr_q[1].
+    wire wr_ok   = wr_rise & (P6258_CS_GATES_WR ? ~cs_q3 : 1'b1) & ~sa_en;
     wire wr_cmd  = wr_ok & ~dc;                                // dc and d_i SAMPLED with the edge, not synchronised
     wire wr_dat  = wr_ok &  dc;
 
@@ -240,7 +242,7 @@ module rmOKI_6258_bus
     function automatic int fpos(input int f); return ss_pos(P_SS_W, P_SS_F0 + f); endfunction
     localparam int P_FS = fpos(0), P_VCK = fpos(1), P_MCK = fpos(2), P_MHALF = fpos(3), P_NIB = fpos(4),
                    P_MODE = fpos(5), P_PHC = fpos(6), P_CSQ = fpos(7), P_RDQ = fpos(8), P_WRQ = fpos(9),
-                   P_WR3 = fpos(10), P_RD3 = fpos(11), P_DIN = fpos(12), P_DOUT = fpos(13), P_CMD = fpos(14),
+                   P_WR3 = fpos(10), P_CS3 = fpos(11), P_DIN = fpos(12), P_DOUT = fpos(13), P_CMD = fpos(14),
                    P_PTR = fpos(15), P_ACQ = fpos(16), P_DCL = fpos(17), P_RECM = fpos(18);
     function automatic logic ss_we_f(input int p); return P_SS ? ss_wsel[p / 32] : 1'b0; endfunction
     wire ss_any = P_SS & (|ss_wsel);
@@ -250,7 +252,7 @@ module rmOKI_6258_bus
         if (rst) begin
             fs_cnt <= '0; vck_r <= 1'b1; mck_r <= 1'b0; mck_half <= 1'b0; nib_sel <= P6258_FIRST_NIBBLE;
             mode <= 2'(MODE_STBY); mck_phase_cnt <= '0;
-            cs_q <= 2'b11; rd_q <= 2'b11; wr_q <= 2'b11; wr_q3 <= 1'b1; rd_q3 <= 1'b1;
+            cs_q <= 2'b11; rd_q <= 2'b11; wr_q <= 2'b11; wr_q3 <= 1'b1; cs_q3 <= 1'b1;
             d_in_lat <= '0; d_out <= '0; cmd <= '0; ptr <= '0; ac_q <= 2'b00; dc_lat <= 1'b0; recm_r <= 1'b0;
         end else if (ss_any) begin
             if (ss_we_f(P_FS))    fs_cnt        <= ss_di[(P_FS    % 32) +: TW];
@@ -264,7 +266,7 @@ module rmOKI_6258_bus
             if (ss_we_f(P_RDQ))   rd_q          <= ss_di[(P_RDQ   % 32) +: 2];
             if (ss_we_f(P_WRQ))   wr_q          <= ss_di[(P_WRQ   % 32) +: 2];
             if (ss_we_f(P_WR3))   wr_q3         <= ss_di[(P_WR3   % 32) +: 1];
-            if (ss_we_f(P_RD3))   rd_q3         <= ss_di[(P_RD3   % 32) +: 1];
+            if (ss_we_f(P_CS3))   cs_q3         <= ss_di[(P_CS3   % 32) +: 1];
             if (ss_we_f(P_DIN))   d_in_lat      <= ss_di[(P_DIN   % 32) +: 8];
             if (ss_we_f(P_DOUT))  d_out         <= ss_di[(P_DOUT  % 32) +: 8];
             if (ss_we_f(P_CMD))   cmd           <= ss_di[(P_CMD   % 32) +: 3];
@@ -279,7 +281,7 @@ module rmOKI_6258_bus
             rd_q  <= {rd_q[0], rd_n};
             wr_q  <= {wr_q[0], wr_n};
             wr_q3 <= wr_q[1];
-            rd_q3 <= rd_q[1];
+            cs_q3 <= cs_q[1];
 
             // --- fs divider and VCK (always running) ---
             if (adv) begin
@@ -389,7 +391,7 @@ module rmOKI_6258_bus
                 ss_do[P_NIB +: 1]   = nib_sel;     ss_do[P_MODE +: 2] = mode;
                 ss_do[P_PHC +: 3]   = mck_phase_cnt;
                 ss_do[P_CSQ +: 2]   = cs_q;        ss_do[P_RDQ +: 2]  = rd_q;   ss_do[P_WRQ +: 2] = wr_q;
-                ss_do[P_WR3 +: 1]   = wr_q3;       ss_do[P_RD3 +: 1]  = rd_q3;
+                ss_do[P_WR3 +: 1]   = wr_q3;       ss_do[P_CS3 +: 1]  = cs_q3;
                 ss_do[P_DIN +: 8]   = d_in_lat;    ss_do[P_DOUT +: 8] = d_out;
                 ss_do[P_CMD +: 3]   = cmd;         ss_do[P_PTR +: 5]  = ptr;
                 ss_do[P_ACQ +: 2]   = ac_q;        ss_do[P_DCL +: 1]  = dc_lat;

@@ -64,7 +64,7 @@ localparam int SSF_ENC_N    = 3;
 // 5218 shell: ana_syn, d_out_nib
 localparam int SSF_5218SH_N = 2;
 // 6258 bus: fs_cnt, vck, mck, mck_half, nib_sel, mode, mck_phase_cnt,
-//           cs_sync(2), rd_sync(2), wr_sync(2), wr_q3, rd_q3, d_in_lat, d_out, cmd(3), ptr, ac_sync(2), dc_lat,
+//           cs_sync(2), rd_sync(2), wr_sync(2), wr_q3, cs_q3, d_in_lat, d_out, cmd(3), ptr, ac_sync(2), dc_lat,
 //           at the end of the group: recm_r
 localparam int SSF_6258BUS_N = 19;
 // 6258 mem: iram[16] (16 whole words), cnt_hi, cnt_lo, sfr, sfr_cnt, fst, ca_lat, a_out,
@@ -74,9 +74,9 @@ localparam int SSF_6258MEM_N = 16 + 18;
 // 6295 voice: per channel c (7 fields): cur_addr, end_addr, byte_buf, nib_sel, att, busy, start_dly;
 //             mix_acc, att_acc, att_cnt, turn_ph, turn_ch, snd_out; smp_cnt, irst;
 //             slot_fsm, rom_lat_cnt, a_out, fetch_ch; tab_state, phrase_lat, seq_state;
-//             cs_sync(2), rd_sync(2), wr_sync(2), wr_q3, rd_q3, i_lat, d_out, res_sync(2);
-//             at the end: att_bit_r, stop_pend, tab_ch, act, start_pend
-localparam int SSF_6295_N   = 7 * 4 + 6 + 2 + 4 + 3 + 8 + 5;
+//             cs_sync(2), rd_sync(2), wr_sync(2), wr_q3, cs_q3, i_lat, d_out, res_sync(2);
+//             at the end: att_bit_r, stop_pend, tab_ch, act, start_pend; mix_out (14, the mix before the limit, 1.1)
+localparam int SSF_6295_N   = 7 * 4 + 6 + 2 + 4 + 3 + 8 + 5 + 1;
 
 // ---- construction of the list of widths ----------------------------------------
 // v: variant; nch: channels of the core; w_acc: width of the accumulator;
@@ -148,6 +148,7 @@ function automatic ss_w_t ss_build(input variant_e v, input int nch, input int w
             w = ss_w_set(w, k, 3); k++;  w = ss_w_set(w, k, 7); k++; w = ss_w_set(w, k, 1); k++;                                         // table and commands
             w = ss_w_set(w, k, 2); k++; w = ss_w_set(w, k, 2); k++; w = ss_w_set(w, k, 2); k++; w = ss_w_set(w, k, 1); k++; w = ss_w_set(w, k, 1); k++; w = ss_w_set(w, k, 8); k++; w = ss_w_set(w, k, 4); k++; w = ss_w_set(w, k, 2); k++; // bus
             w = ss_w_set(w, k, 1); k++;  w = ss_w_set(w, k, 4); k++; w = ss_w_set(w, k, 2); k++; w = ss_w_set(w, k, 4); k++; w = ss_w_set(w, k, 4); k++;   // at the end: att_bit_r, stop_pend, tab_ch, act, start_pend
+            w = ss_w_set(w, k, 14); k++;                                                                                 // mix_out
         end
         default: ;
     endcase

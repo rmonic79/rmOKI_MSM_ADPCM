@@ -21,14 +21,16 @@
 //  - the BUS (clk): two states WAIT_1st / WAIT_2nd (docs/12 section 2.4.1): the byte
 //    with I7 = 1 is the first byte of a start, with I7 = 0 it is a stop; the 2nd
 //    byte carries the channel (one-hot, ch1 = I4) and the attenuation. Two-stage
-//    synchronisers on CS/WR/RD, a third one for the edge; the data is sampled with the edge.
+//    synchronisers on CS/WR/RD, a third one on WR for the edge and on CS for the level it
+//    had with WR still low; the data is sampled with the edge.
 //  - the FETCH (cen): at smp_cnt == P6295_SLOT_OFS[c] the channel c that has to
 //    consume the HIGH nibble of the next byte presents cur_addr on the bus and
 //    reads D0-D7 after P6295_ROM_LAT periods (tAD = 5 tCYC + 90 ns, [READ] [94]
 //    p. 68). In the free window [P6295_DEC_T0, T_END - ROM_LAT - 1] the same
 //    path reads the 6 bytes of the voice (SA1..SA3, EA1..EA3 at phrase x 8) of a
 //    started channel: the table is a unit of its own ([READ] [94] p. 73).
-//  - the TURN (clk): it starts when smp_cnt moves to P6295_DEC_T0 = 30 and, for ch =
+//  - the TURN (clk): it starts with the cen that closes period P6295_DEC_T0 = 30 (the
+//    clock that loads the byte of the last slot) and, for ch =
 //    0..3 in a fixed order, does DEC (ld_stb to the core plus the NINE micro-steps, with
 //    out_stb in the last one), ATT (9 Horner micro-steps on bit k = 0..8 of the
 //    coefficient, from the LOW bit: [CORRECTION, bench 2 N3], k = 0 is a LOAD),
@@ -112,6 +114,7 @@ module rmOKI_6295_voice
     input  logic                  rom_ok,
     // output
     output logic [11:0]           snd,
+    output logic signed [13:0]    snd_mix,      // sum of the four voices BEFORE the 12-bit limit, signed, 0 = rest (1.1)
     output logic                  snd_sample,
     // towards the core (P_NCH = 4)
     output logic                  ld_stb,
@@ -183,6 +186,10 @@ module rmOKI_6295_voice
     logic [2:0]  turn_ph;
     logic [1:0]  turn_ch;
     logic [11:0] snd_out;
+    // the mix as it is before the limit to 12 bits, held like snd_out: for a host mixer that has more headroom than the
+    // 12-bit DAC. snd is always the limited (and recentred) value of snd_mix; what the real chip does when the sum of
+    // the voices exceeds 12 bits is [UNKNOWN] (docs/12 section 2.9.3)
+    logic signed [MW-1:0] mix_out;
     // timing
     logic [7:0]  smp_cnt;
     logic        irst;
@@ -197,7 +204,7 @@ module rmOKI_6295_voice
     logic        seq_state;     // 0 WAIT_1st, 1 WAIT_2nd
     // bus
     logic [1:0]  cs_q, rd_q, wr_q;
-    logic        wr_q3, rd_q3;
+    logic        wr_q3, cs_q3;
     logic [7:0]  i_lat;
     logic [3:0]  d_out;
     logic [1:0]  res_q;
@@ -212,13 +219,24 @@ module rmOKI_6295_voice
     wire signed [31:0] n_w = ss ? P6295_N_SS_H : P6295_N_SS_L;
     wire [7:0]   t_end   = ss ? 8'(P6295_SMP_MUL * P6295_N_SS_H - 1) : 8'(P6295_SMP_MUL * P6295_N_SS_L - 1);
     wire [6:0]   busy_t  = ss ? 7'(P6295_BUSY_MUL * P6295_N_SS_H)    : 7'(P6295_BUSY_MUL * P6295_N_SS_L);
-    wire         ev_dec  = cen & (smp_cnt == 8'(P6295_DEC_T0 - 1));         // the cen that brings smp_cnt to DEC_T0
+    // slow ROM: while a read has finished its ROM_LAT periods and rom_ok is still low, the time of the chip (sample
+    // counter, slots, sample boundaries, busy delay, start of the turn) stands still: no slot is skipped and no old
+    // byte is used again. With rom_ok high within ROM_LAT periods (tAD) cen_i is cen.
+    wire         rom_wait = (slot_fsm != 4'd0) & (rom_lat_cnt == 3'(P6295_ROM_LAT)) & ~rom_ok;
+    wire         cen_i   = cen & ~rom_wait;
+    // one increment only for the four channel pointers and for the table pointer: rom_addr is the pointer in use
+    wire [18:0]  ra_inc  = {1'b0, rom_addr} + 19'd1;
+    // the turn starts with the cen that CLOSES period DEC_T0: it is the clock that loads the byte of the last slot
+    // (SLOT_OFS[3] + ROM_LAT + 1), so every channel decodes the byte just read at any clk / fosc ratio
+    wire         ev_dec  = cen_i & (smp_cnt == 8'(P6295_DEC_T0));
     wire [7:0]   t_tab_hi = t_end - 8'(P6295_ROM_LAT + 1);                  // last useful instant for a table byte
     wire         tab_win = (smp_cnt >= 8'(P6295_DEC_T0)) & (smp_cnt < t_tab_hi);
     wire         res_s   = res_q[1];
 
     // ------------------------------------------------------------------ bus
-    wire wr_rise = wr_q[1] & ~wr_q3 & ~cs_q[1];
+    // the write counts if CS was low in the last sample in which WR was low: CS may rise together with WR
+    // (tCWH = 0 ns minimum, [READ] [94] p. 68). cs_q3 is cs_q[1] of one clock before, as wr_q3 is of wr_q[1].
+    wire wr_rise = wr_q[1] & ~wr_q3 & ~cs_q3;
     wire is_stop = ~seq_state & ~ibus_in[7];
     wire is_ph1  = ~seq_state &  ibus_in[7];
     wire is_ph2  =  seq_state;
@@ -246,7 +264,7 @@ module rmOKI_6295_voice
         return act[c] & ~nib_sel[c];
     endfunction
     function automatic logic at_slot(input int c);
-        return cen & (smp_cnt == 8'(slot_get(P6295_SLOT_OFS, c)));
+        return cen_i & (smp_cnt == 8'(slot_get(P6295_SLOT_OFS, c)));
     endfunction
     /* verilator lint_on UNUSEDSIGNAL */
     logic        slot_go;  logic [1:0] slot_ch;
@@ -298,8 +316,8 @@ module rmOKI_6295_voice
         for (int c = 3; c >= 0; c--) if (start_pend[c]) begin tab_req = 1'b1; tab_next = 2'(c); end
     end
     /* verilator lint_on UNUSEDSIGNAL */
-    wire tab_go = cen & (slot_fsm == 4'd0) & tab_win & (tab_state != 3'd0) & ~slot_go;
-    wire tab_start = (tab_state == 3'd0) & tab_req & (slot_fsm == 4'd0) & cen & tab_win & ~slot_go;   // a read begins in this clock
+    wire tab_go = cen_i & (slot_fsm == 4'd0) & tab_win & (tab_state != 3'd0) & ~slot_go;
+    wire tab_start = (tab_state == 3'd0) & tab_req & (slot_fsm == 4'd0) & cen_i & tab_win & ~slot_go;   // a read begins in this clock
 
     // ------------------------------------------------------------------ turn
     wire        dec_ph  = (turn_ph == 3'(PH_DEC));
@@ -354,7 +372,7 @@ module rmOKI_6295_voice
                    P_SMP = fpos(FB+6), P_IRST = fpos(FB+7),
                    P_SFSM = fpos(FB+8), P_RLC = fpos(FB+9), P_AOUT = fpos(FB+10), P_FCH = fpos(FB+11),
                    P_TABS = fpos(FB+12), P_PHR = fpos(FB+13), P_SEQ = fpos(FB+14),
-                   P_CSQ = fpos(FB+15), P_RDQ = fpos(FB+16), P_WRQ = fpos(FB+17), P_WR3 = fpos(FB+18), P_RD3 = fpos(FB+19),
+                   P_CSQ = fpos(FB+15), P_RDQ = fpos(FB+16), P_WRQ = fpos(FB+17), P_WR3 = fpos(FB+18), P_CS3 = fpos(FB+19), P_MXO = fpos(FB+28),
                    P_ILAT = fpos(FB+20), P_DOUT = fpos(FB+21), P_RESQ = fpos(FB+22),
                    P_ABR = fpos(FB+23), P_STP = fpos(FB+24), P_TCHN = fpos(FB+25), P_ACT = fpos(FB+26), P_SPD = fpos(FB+27);
     function automatic logic ss_we_f(input int p); return P_SS ? ss_wsel[p / 32] : 1'b0; endfunction
@@ -366,7 +384,7 @@ module rmOKI_6295_voice
         for (c = 0; c < 4; c++) begin : g_ch
             localparam int PCA = fpos(7*c+0), PEA = fpos(7*c+1), PBB = fpos(7*c+2), PNS = fpos(7*c+3),
                            PAT = fpos(7*c+4), PBU = fpos(7*c+5), PSD = fpos(7*c+6);
-            wire sel_bnd  = cen & (smp_cnt == t_end - 8'(3 - c)); // the cen "of the channel": the last four of the previous sample
+            wire sel_bnd  = cen_i & (smp_cnt == t_end - 8'(3 - c)); // the cen "of the channel": the last four of the previous sample
             // start accepted for this channel in this clock cycle: it takes precedence over a fetch in flight, a table
             // byte and the turn (restart gate (g), 15/11/2026: without it, the fetch in flight made cur_addr = pointer + 1
             // and the table was read from there: garbage SA/EA, voice mute or from any address, 6 instants out of 330)
@@ -395,7 +413,7 @@ module rmOKI_6295_voice
                         nib_sel[c]   <= 1'b0;
                     end
                     // busy delay (cen)
-                    if (cen && start_dly[c] != 7'd0) begin
+                    if (cen_i && start_dly[c] != 7'd0) begin
                         start_dly[c] <= start_dly[c] - 7'd1;
                         if (start_dly[c] == 7'd1) busy[c] <= 1'b1;
                     end
@@ -420,7 +438,12 @@ module rmOKI_6295_voice
                     // a fetch in flight at the moment of the start (same clock: st_acc; later clocks: start_pend) does not touch the pointer
                     if (fetch_end && fetch_ch == 2'(c) && !st_acc && !start_pend[c]) begin
                         byte_buf[c] <= rom_data;
-                        cur_addr[c] <= cur_addr[c] + 18'd1;
+                        // last byte of the ROM (0x3FFFF, carry of the increment): the address does not wrap to 0. It stays
+                        // there and the end address goes down by one, so the end-of-phrase comparison (cur_addr > end_addr)
+                        // fires as for any other end. 0x3FFFF is read only with the end address at 0x3FFFF (a slot starts
+                        // only with cur_addr <= end_addr): clearing its bit 0 is enough.
+                        if (ra_inc[18]) end_addr[c][0] <= 1'b0;
+                        else            cur_addr[c]    <= ra_inc[17:0];
                     end
                     // consumption of the nibble (turn, clk)
                     if (ld_stb && turn_ch == 2'(c) && !st_acc) nib_sel[c] <= ~nib_sel[c];
@@ -432,11 +455,11 @@ module rmOKI_6295_voice
     // ------------------------------------------------------------------ common registers
     always_ff @(posedge clk) begin
         if (rst) begin
-            mix_acc <= '0; att_acc <= '0; att_cnt <= '0; turn_ph <= '0; turn_ch <= '0; snd_out <= 12'd2048;
+            mix_acc <= '0; att_acc <= '0; att_cnt <= '0; turn_ph <= '0; turn_ch <= '0; snd_out <= 12'd2048; mix_out <= '0;
             smp_cnt <= '0; irst <= 1'b1;
             slot_fsm <= '0; rom_lat_cnt <= '0; a_out <= '0; fetch_ch <= '0;
             tab_state <= '0; phrase_lat <= '0; seq_state <= 1'b0;
-            cs_q <= 2'b11; rd_q <= 2'b11; wr_q <= 2'b11; wr_q3 <= 1'b1; rd_q3 <= 1'b1; i_lat <= '0; d_out <= '0; res_q <= 2'b00;
+            cs_q <= 2'b11; rd_q <= 2'b11; wr_q <= 2'b11; wr_q3 <= 1'b1; cs_q3 <= 1'b1; i_lat <= '0; d_out <= '0; res_q <= 2'b00;
             att_bit_r <= 1'b0; stop_pend <= '0; tab_ch <= '0; act <= '0; start_pend <= '0;
         end else if (ss_any) begin
             if (ss_we_f(P_MIX))  mix_acc     <= ss_di[(P_MIX  % 32) +: MW];
@@ -445,6 +468,7 @@ module rmOKI_6295_voice
             if (ss_we_f(P_TPH))  turn_ph     <= ss_di[(P_TPH  % 32) +: 3];
             if (ss_we_f(P_TCH))  turn_ch     <= ss_di[(P_TCH  % 32) +: 2];
             if (ss_we_f(P_SND))  snd_out     <= ss_di[(P_SND  % 32) +: 12];
+            if (ss_we_f(P_MXO))  mix_out     <= $signed(ss_di[(P_MXO  % 32) +: MW]);
             if (ss_we_f(P_SMP))  smp_cnt     <= ss_di[(P_SMP  % 32) +: 8];
             if (ss_we_f(P_IRST)) irst        <= ss_di[(P_IRST % 32) +: 1];
             if (ss_we_f(P_SFSM)) slot_fsm    <= ss_di[(P_SFSM % 32) +: 4];
@@ -458,7 +482,7 @@ module rmOKI_6295_voice
             if (ss_we_f(P_RDQ))  rd_q        <= ss_di[(P_RDQ  % 32) +: 2];
             if (ss_we_f(P_WRQ))  wr_q        <= ss_di[(P_WRQ  % 32) +: 2];
             if (ss_we_f(P_WR3))  wr_q3       <= ss_di[(P_WR3  % 32) +: 1];
-            if (ss_we_f(P_RD3))  rd_q3       <= ss_di[(P_RD3  % 32) +: 1];
+            if (ss_we_f(P_CS3))  cs_q3       <= ss_di[(P_CS3  % 32) +: 1];
             if (ss_we_f(P_ILAT)) i_lat       <= ss_di[(P_ILAT % 32) +: 8];
             if (ss_we_f(P_DOUT)) d_out       <= ss_di[(P_DOUT % 32) +: 4];
             if (ss_we_f(P_RESQ)) res_q       <= ss_di[(P_RESQ % 32) +: 2];
@@ -474,7 +498,7 @@ module rmOKI_6295_voice
             rd_q  <= {rd_q[0], rd_n};
             wr_q  <= {wr_q[0], wr_n};
             wr_q3 <= wr_q[1];
-            rd_q3 <= rd_q[1];
+            cs_q3 <= cs_q[1];
             irst  <= ~res_s;                                       // level: "all functions are suspended during reset"
             d_out <= {busy[3], busy[2], busy[1], busy[0]};         // bit 0 = channel 1 [MEASURED]
             if (!P6295_BUSY_BIT0_IS_CH1) d_out <= {busy[0], busy[1], busy[2], busy[3]};
@@ -482,15 +506,15 @@ module rmOKI_6295_voice
             if (irst) begin
                 if (P6295_RESET_CLEARS_SEQ) seq_state <= 1'b0;
                 turn_ph <= '0; att_cnt <= '0; slot_fsm <= '0; tab_state <= '0; stop_pend <= '0; act <= '0; start_pend <= '0;
-                snd_out <= 12'd2048; smp_cnt <= '0; a_out <= '0;
+                snd_out <= 12'd2048; mix_out <= '0; smp_cnt <= '0; a_out <= '0;
             end else begin
                 // --- sample period counter ---
-                if (cen) smp_cnt <= (smp_cnt == t_end) ? 8'd0 : smp_cnt + 8'd1;
+                if (cen_i) smp_cnt <= (smp_cnt == t_end) ? 8'd0 : smp_cnt + 8'd1;
 
                 // --- activation and stop, at the cen "of the channel" (the last four cen of the sample:
                 //     the turn has long finished, the slots of the new sample have not begun) ---
                 for (int c = 0; c < 4; c++) begin
-                    if (cen && smp_cnt == t_end - 8'(3 - c)) begin
+                    if (cen_i && smp_cnt == t_end - 8'(3 - c)) begin
                         if (stop_pend[c]) begin act[c] <= 1'b0; stop_pend[c] <= 1'b0; end
                         else if (busy[c] && !act[c] && !start_pend[c]) act[c] <= 1'b1;
                     end
@@ -513,7 +537,7 @@ module rmOKI_6295_voice
                     if (fetch_done) begin
                         slot_fsm <= 4'd0;
                         if (slot_fsm == 4'd2) begin
-                            a_out <= a_out + 18'd1;
+                            a_out <= ra_inc[17:0];
                             if (tab_state == 3'd6) begin tab_state <= 3'd0; start_pend[tab_ch] <= 1'b0; end
                             else if (tab_state == 3'd7) tab_state <= 3'd0;   // read overtaken: start_pend stays at 1, the table is re-read from the pointer
                             else tab_state <= tab_state + 3'd1;
@@ -565,7 +589,7 @@ module rmOKI_6295_voice
                         if (turn_ch == 2'd3) turn_ph <= 3'(PH_OUT);
                         else begin turn_ph <= 3'(PH_DEC); turn_ch <= turn_ch + 2'd1; end
                     end
-                    default: begin snd_out <= snd_next; turn_ph <= 3'(PH_IDLE); turn_ch <= 2'd0; end
+                    default: begin snd_out <= snd_next; mix_out <= mix_law; turn_ph <= 3'(PH_IDLE); turn_ch <= 2'd0; end
                 endcase
             end
         end
@@ -593,7 +617,7 @@ module rmOKI_6295_voice
     always_comb begin
         ci_stb = 1'b0; ci_ch = 2'd0;
         for (int c = 0; c < 4; c++)
-            if (cen && smp_cnt == t_end - 8'(3 - c) && busy[c] && !act[c] && !start_pend[c] && !stop_pend[c]) begin ci_stb = 1'b1; ci_ch = 2'(c); end
+            if (cen_i && smp_cnt == t_end - 8'(3 - c) && busy[c] && !act[c] && !start_pend[c] && !stop_pend[c]) begin ci_stb = 1'b1; ci_ch = 2'(c); end
     end
     /* verilator lint_on UNUSEDSIGNAL */
     always_ff @(posedge clk) begin
@@ -608,10 +632,11 @@ module rmOKI_6295_voice
     assign ibus_out    = d_out;
     assign ibus_oe     = ~cs_q[1] & ~rd_q[1];
     assign snd         = snd_out;
+    assign snd_mix     = mix_out;
     assign snd_sample  = out_ph & ~irst;
 
     /* verilator lint_off UNUSEDSIGNAL */
-    wire unused_ok = (^i_lat) ^ (^n_w) ^ rd_q3 ^ (^k_next);
+    wire unused_ok = (^i_lat) ^ (^n_w) ^ (^k_next);
     /* verilator lint_on UNUSEDSIGNAL */
 
     // ------------------------------------------------------------------ save state: flat read
@@ -627,11 +652,12 @@ module rmOKI_6295_voice
                 end
                 ss_do[P_MIX +: MW]  = mix_acc;   ss_do[P_ATA +: MW] = att_acc;  ss_do[P_ATC +: 4] = att_cnt;
                 ss_do[P_TPH +: 3]   = turn_ph;   ss_do[P_TCH +: 2]  = turn_ch;  ss_do[P_SND +: 12] = snd_out;
+                ss_do[P_MXO +: MW]  = mix_out;
                 ss_do[P_SMP +: 8]   = smp_cnt;   ss_do[P_IRST +: 1] = irst;
                 ss_do[P_SFSM +: 4]  = slot_fsm;  ss_do[P_RLC +: 3]  = rom_lat_cnt; ss_do[P_AOUT +: 18] = a_out; ss_do[P_FCH +: 2] = fetch_ch;
                 ss_do[P_TABS +: 3]  = tab_state; ss_do[P_PHR +: 7]  = phrase_lat; ss_do[P_SEQ +: 1] = seq_state;
                 ss_do[P_CSQ +: 2]   = cs_q;      ss_do[P_RDQ +: 2]  = rd_q;     ss_do[P_WRQ +: 2] = wr_q;
-                ss_do[P_WR3 +: 1]   = wr_q3;     ss_do[P_RD3 +: 1]  = rd_q3;
+                ss_do[P_WR3 +: 1]   = wr_q3;     ss_do[P_CS3 +: 1]  = cs_q3;
                 ss_do[P_ILAT +: 8]  = i_lat;     ss_do[P_DOUT +: 4] = d_out;    ss_do[P_RESQ +: 2] = res_q;
                 ss_do[P_ABR +: 1]   = att_bit_r; ss_do[P_STP +: 4]  = stop_pend; ss_do[P_TCHN +: 2] = tab_ch;
                 ss_do[P_ACT +: 4]   = act;       ss_do[P_SPD +: 4]  = start_pend;

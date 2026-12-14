@@ -80,6 +80,7 @@ module rmMSM6295
     input  logic [7:0]        rom_data,     // D0..D7
     input  logic              rom_ok,
     output logic [11:0]       snd,          // DAO
+    output logic signed [13:0] snd_mix,     // sum of the four voices before the 12-bit limit, signed, 0 = rest (1.1)
     output logic              snd_sample,
     input  logic [SS_AW-1:0]  ss_addr,
     input  logic [31:0]       ss_wdata,
@@ -118,7 +119,7 @@ module rmMSM6295
         .clk, .cen, .rst, .res_pin, .ss,
         .ibus_in, .ibus_out, .ibus_oe, .cs_n, .wr_n, .rd_n,
         .rom_addr, .rom_data, .rom_ok,
-        .snd, .snd_sample,
+        .snd, .snd_mix, .snd_sample,
         .ld_stb, .ln_o(ln_w), .ch_o(ch_w), .out_stb, .core_rst, .ch_init_stb, .pcm_ch_i(pcm_ch),
         .ss_do(ss_voice), .ss_di(ss_wdata), .ss_wsel
     );

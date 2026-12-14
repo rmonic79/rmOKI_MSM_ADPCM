@@ -245,8 +245,9 @@ number**.
 | `res_n` | in | 1 | `RESET` | **active low** `[READ]` `[94]` p. 70; `tREL >= 100 ns`, `tRC >= 250 ns` `[READ]` `[94]` p. 68 |
 | `rom_addr` | out | 18 | `A0..A17` | to the external ROM, up to **2 Mbit = 256 Kbyte** `[READ]` `[94]` p. 64 |
 | `rom_data` | in | 8 | `D0..D7` | only timing constraint `tAD` max **`5 x tCYC + 90 ns`** `[READ]` `[94]` p. 68. **No strobe to the ROM** `[READ]` `[94]` p. 69 |
-| `rom_ok` | in | 1 | - | `[CHOICE]` not a pin: the "data ready" of the host core, where the ROM sits behind a controller. On the real chip the ROM is always enabled and only `tAD` applies. Tie to 1 if not needed, and the logic is pruned |
+| `rom_ok` | in | 1 | - | `[CHOICE]` not a pin: the "data ready" of the host core, where the ROM sits behind a controller. On the real chip the ROM is always enabled and only `tAD` applies. Tie to 1 if not needed, and the logic is pruned. If it comes later than `P6295_ROM_LAT` periods the time of the chip stands still until it rises (docs/12 section 2.8.2, since 1.1) |
 | `snd` | out | 12 | `DAO` | sum of the 4 channels towards the **12-bit** DAC `[READ]` `[87]` p. 51 |
+| `snd_mix` | out | 14 | - | `[CHOICE]` since 1.1: the same sum **before** the 12-bit limit, signed, 0 at rest, for a host mixer with more headroom (docs/12 section 2.9.3) |
 | save state | - | - | - | section 4.10 |
 
 ---
@@ -1169,7 +1170,7 @@ counting them twice is what made inventories diverge):
 | Group | Fields | Bits |
 |---|---|---|
 | **A - timing** | `fs_cnt` 10, `vck` 1, `mck` 1, `mck_half` 1, `nib_sel` 1, `mode` 2, `mck_phase_cnt` 3 | **19** |
-| **B - bus** (`P6258_STATUS_MAP = 94`, so **without** the 2 status bits of the 1987 map) | synchronisers `cs_n`/`rd_n`/`wr_n` 6, `wr_q3`/`rd_q3` 2, `d_in_lat` 8, `d_out` 8, commands 3, `ptr` 5, `ac` synchroniser 2, `dc_lat` 1 | **35** |
+| **B - bus** (`P6258_STATUS_MAP = 94`, so **without** the 2 status bits of the 1987 map) | synchronisers `cs_n`/`rd_n`/`wr_n` 6, `wr_q3`/`cs_q3` 2 (since 1.1; `wr_q3`/`rd_q3` before), `d_in_lat` 8, `d_out` 8, commands 3, `ptr` 5, `ac` synchroniser 2, `dc_lat` 1 | **35** |
 | **C - serial paths** (`P_SER_EN = 1`) | `adsi_sr` 12, `sick` synchroniser plus edge 3, `pcm_in` 12, `daso_sr` 12, `sock_div` 4, `sock` 1, `sock_bit` 4 | **48** |
 | **D - stand-alone** (`P6258_SA = 1`, `P6258_MEM = SRAM_ROM`) | `iram_addr` **208** (= 16 x 13), `cnt_hi` 13, **`cnt_lo` 8**, `sfr` 18, `sfr_cnt` 5, `fst` 8, `ca_lat` 3, `a_out` 19, synchronisers `stsp`/`pause`/`frst` 9, `pause_state` 1, `hz2_cnt` 12, `hz2` 1, `vds_cnt` 8, `vds_prev` 12, `vds_lag` 10, `mem_fsm` 2 | **337** |
 
@@ -1185,7 +1186,7 @@ register**: the proof that the 21 bits are `13 + 8` and **not** a RAM word.
 | timing | `smp_cnt` 8, `irst` 1 | **9** |
 | ROM fetch | `slot_fsm` 4, `rom_lat_cnt` 3, `a_out` 18, `fetch_ch` 2 | **27** |
 | voice table and commands | `tab_state` 3, `phrase_lat` 7, `seq_state` 1 | **11** |
-| bus | synchronisers `cs_n`/`rd_n`/`wr_n` 6, `wr_q3`/`rd_q3` 2, `i_lat` 8, `d_out` 4, `reset_n` synchroniser 2 | **22** |
+| bus | synchronisers `cs_n`/`rd_n`/`wr_n` 6, `wr_q3`/`cs_q3` 2 (since 1.1; `wr_q3`/`rd_q3` before), `i_lat` 8, `d_out` 4, `reset_n` synchroniser 2 | **22** |
 
 #### 4.10.2.4 THE TOTALS - `[COMPUTED]`, each the sum of the rows above
 
@@ -1202,7 +1203,7 @@ register**: the proof that the 21 bits are `13 + 8` and **not** a RAM word.
 **Implemented values.** The inventory that counts is the one in `rtl/rmOKIADPCM_ss.svh`; the public bench
 prints its derived totals at every run (`make test` in `sim/`): MSM5205 **76** bits in **3** words, MSM6585
 **75** in **3**, MSM5218 **133** in **5**, MSM6258 CPU version with the serial paths **165** in **6**, MSM6295
-**547** in **21**. They differ by a few bits from the totals computed above: fields were added or widened at
+**561** in **21** (547 before 1.1: the 14 bits of `snd_mix` appended at the end). They differ by a few bits from the totals computed above: fields were added or widened at
 implementation, and the 6295 is packed per channel without splitting a field across words.
 
 **The 6258 stand-alone has its own packing rule**: the **internal RAM is exposed one word per word** (16 words, **13

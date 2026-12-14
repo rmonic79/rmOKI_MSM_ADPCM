@@ -43,6 +43,7 @@ module rmOKIADPCM
     input  logic              res_pin,      // RESET / AC / inverted RESET (active low on the 6295 only)
     output logic              vck,
     output logic [11:0]       snd,
+    output logic signed [13:0] snd_mix,     // MSM6295 only (0 on the other variants): the mix before the 12-bit limit
     output logic              snd_sample,
     // 5205 / 5218 / 6585: D0..D3; 6258: D0..D7
     input  logic [7:0]        din,
@@ -112,7 +113,7 @@ module rmOKIADPCM
             assign dout = '0; assign dout_oe = 1'b0; assign scon_n = 1'b1; assign so = 1'b0; assign sock = 1'b0; assign daso = 1'b0;
             assign mck = 1'b0; assign playm = 1'b0; assign recm = 1'b0; assign ovf = 1'b0; assign ovf_fst = 1'b0;
             assign a_out = '0; assign ras_oe_n = 1'b1; assign cas_n = 1'b1; assign we_n = 1'b1;
-            assign ibus_out = '0; assign ibus_oe = 1'b0; assign rom_addr = '0;
+            assign ibus_out = '0; assign ibus_oe = 1'b0; assign rom_addr = '0; assign snd_mix = '0;
         end else if (P_VARIANT == V6585) begin : g_6585
             rmMSM6585 #(.P_SS(P_SS), .P_VER_TAPS(P_VER_TAPS), .P_TBL_SRC(P_TBL_SRC)) u (
                 .clk, .cen, .rst, .sel, .din(din[3:0]), .res_pin, .vck, .snd, .snd_sample,
@@ -121,7 +122,7 @@ module rmOKIADPCM
             assign dout = '0; assign dout_oe = 1'b0; assign scon_n = 1'b1; assign so = 1'b0; assign sock = 1'b0; assign daso = 1'b0;
             assign mck = 1'b0; assign playm = 1'b0; assign recm = 1'b0; assign ovf = 1'b0; assign ovf_fst = 1'b0;
             assign a_out = '0; assign ras_oe_n = 1'b1; assign cas_n = 1'b1; assign we_n = 1'b1;
-            assign ibus_out = '0; assign ibus_oe = 1'b0; assign rom_addr = '0;
+            assign ibus_out = '0; assign ibus_oe = 1'b0; assign rom_addr = '0; assign snd_mix = '0;
         end else if (P_VARIANT == V5218) begin : g_5218
             logic [3:0] dout4;
             rmMSM5218 #(.P_SS(P_SS), .P_VER_TAPS(P_VER_TAPS), .P_TBL_SRC(P_TBL_SRC), .P_ENC_EN(P_ENC_EN), .P_SER_EN(P_SER_EN)) u (
@@ -132,7 +133,7 @@ module rmOKIADPCM
             assign dout = {4'b0000, dout4}; assign daso = 1'b0;
             assign mck = 1'b0; assign playm = 1'b0; assign recm = 1'b0; assign ovf = 1'b0; assign ovf_fst = 1'b0;
             assign a_out = '0; assign ras_oe_n = 1'b1; assign cas_n = 1'b1; assign we_n = 1'b1;
-            assign ibus_out = '0; assign ibus_oe = 1'b0; assign rom_addr = '0;
+            assign ibus_out = '0; assign ibus_oe = 1'b0; assign rom_addr = '0; assign snd_mix = '0;
         end else if (P_VARIANT == V6258) begin : g_6258
             rmMSM6258 #(.P_SS(P_SS), .P_VER_TAPS(P_VER_TAPS), .P_TBL_SRC(P_TBL_SRC), .P6258_SA(P6258_SA), .P_SER_EN(P_SER_EN), .P_ENC_EN(P_ENC_EN)) u (
                 .clk, .cen, .rst, .sel, .mode4b, .din, .dout, .dout_oe, .cs_n, .rd_n, .wr_n, .dc, .res_pin,
@@ -141,11 +142,11 @@ module rmOKIADPCM
                 .ss_addr(ss_addr[u.SS_AW-1:0]), .ss_wdata, .ss_we, .ss_rdata,
                 .tap_pred, .tap_idx, .tap_scur, .tap_nib, .tap_stb);
             assign scon_n = 1'b1; assign so = 1'b0;
-            assign ibus_out = '0; assign ibus_oe = 1'b0; assign rom_addr = '0;
+            assign ibus_out = '0; assign ibus_oe = 1'b0; assign rom_addr = '0; assign snd_mix = '0;
         end else begin : g_6295
             rmMSM6295 #(.P_SS(P_SS), .P_VER_TAPS(P_VER_TAPS), .P_TBL_SRC(P_TBL_SRC)) u (
                 .clk, .cen, .rst, .ss, .ibus_in, .ibus_out, .ibus_oe, .cs_n, .wr_n, .rd_n, .res_pin,
-                .rom_addr, .rom_data, .rom_ok, .snd, .snd_sample,
+                .rom_addr, .rom_data, .rom_ok, .snd, .snd_mix, .snd_sample,
                 .ss_addr(ss_addr[u.SS_AW-1:0]), .ss_wdata, .ss_we, .ss_rdata,
                 .tap_pred, .tap_idx, .tap_scur, .tap_nib, .tap_stb);
             assign vck = 1'b0; assign dout = '0; assign dout_oe = 1'b0; assign scon_n = 1'b1; assign so = 1'b0; assign sock = 1'b0; assign daso = 1'b0;

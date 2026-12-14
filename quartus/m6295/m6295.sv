@@ -32,6 +32,7 @@ module m6295(
     output logic        ibus_oe,
     output logic [17:0] rom_addr,
     output logic [11:0] snd,
+    output logic signed [13:0] snd_mix,
     output logic        snd_sample
 );
     logic cen_q, rst_q, ss_q, cs_q, wr_q, rd_q, rp_q, ok_q, we_q; logic [7:0] ib_q, rd_q8; logic [4:0] sa_q; logic [31:0] wd_q;
@@ -39,14 +40,14 @@ module m6295(
         cen_q <= cen; rst_q <= rst; ss_q <= ss; ib_q <= ibus_in; cs_q <= cs_n; wr_q <= wr_n; rd_q <= rd_n; rp_q <= res_pin; rd_q8 <= rom_data; ok_q <= rom_ok;
         sa_q <= ss_addr; wd_q <= ss_wdata; we_q <= ss_we;
     end
-    logic [3:0] ibo_w; logic oe_w, ss_w; logic [17:0] ra_w; logic [11:0] snd_w; logic [31:0] rdw;
+    logic [3:0] ibo_w; logic oe_w, ss_w; logic [17:0] ra_w; logic [11:0] snd_w; logic signed [13:0] mix_w; logic [31:0] rdw;
     rmMSM6295 #(.P_SS(1), .P_VER_TAPS(0)) u_chip(
         .clk(clk), .cen(cen_q), .rst(rst_q), .ss(ss_q), .ibus_in(ib_q), .ibus_out(ibo_w), .ibus_oe(oe_w),
         .cs_n(cs_q), .wr_n(wr_q), .rd_n(rd_q), .res_pin(rp_q), .rom_addr(ra_w), .rom_data(rd_q8), .rom_ok(ok_q),
-        .snd(snd_w), .snd_sample(ss_w),
+        .snd(snd_w), .snd_mix(mix_w), .snd_sample(ss_w),
         .ss_addr(sa_q), .ss_wdata(wd_q), .ss_we(we_q), .ss_rdata(rdw),
         .tap_pred(), .tap_idx(), .tap_scur(), .tap_nib(), .tap_stb());
     always_ff @(posedge clk) begin
-        ibus_out <= ibo_w; ibus_oe <= oe_w; rom_addr <= ra_w; snd <= snd_w; snd_sample <= ss_w; ss_rdata <= rdw;
+        ibus_out <= ibo_w; ibus_oe <= oe_w; rom_addr <= ra_w; snd <= snd_w; snd_mix <= mix_w; snd_sample <= ss_w; ss_rdata <= rdw;
     end
 endmodule

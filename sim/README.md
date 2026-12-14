@@ -1,4 +1,4 @@
-# Simulation: the T1 bench and the lint
+# Simulation: the T1 bench, the edge-case gates and the lint
 
 Everything here runs with Verilator alone. No reference model, no third-party core, no ROM dump: the stimuli are
 written in the bench, and the expected values come from the manufacturer data books ([87], [94], see
@@ -7,6 +7,7 @@ written in the bench, and the expected values come from the manufacturer data bo
 ```sh
 cd sim
 make test     # builds obj_dir/Vrm_t1 and runs it: 22 checks, a few seconds
+make test_edge  # the two edge-case gates added in 1.1 (MSM6295 and MSM6258), about a minute
 make lint     # Verilator -Wall on the five shells and on the lint-only wrappers, 0 warnings expected
 make clean
 ```
@@ -64,3 +65,25 @@ include path repeated.
 `lint_wrap.sv` holds lint-only wrappers for the configurations that cannot be chosen from the command line
 (enum parameters): the stand-alone 6258, the 5218 without serial path and encoder, and the parametric top
 `rmOKIADPCM` on each of the five variants.
+
+## The edge-case gates (added in 1.1)
+
+`make test_edge` builds and runs two more benches, again with no reference model. Each prints its rows and ends with
+`RESULT ... PASS` or `FAIL` (exit code 0 or 1).
+
+`tb_edge6295.cpp` with the wrapper `rm_edge6295.sv` (the `rmMSM6295` shell with default parameters and the verification
+taps). The data of its phrases tell which byte every nibble comes from, and the bench reads the nibble given to the core
+at every strobe.
+
+| Point | What it measures | Expected, and where it comes from |
+|---|---|---|
+| 1 | the same 256-byte phrase on channel 1 and on channel 4, with 1, 21, 38, 39, 45, 46, 48, 63, 64, 65, 96 and 97 `clk` cycles per fosc period and three fractional ratios | 512 nibbles in order on both channels at every ratio, `docs/12` section 2.8.3 |
+| 2 | a phrase that ends at `0x3FFFF` (and one that ends at `0x3FFFE`) | 32 nibbles, then busy 0, also after more than a full turn of the ROM, `docs/12` section 2.7.2 |
+| 3 | `rom_ok` low for 1, 3, 12 and 140 fosc periods at each of the 132 positions of the sample, two channels playing (1,056 runs) | nibbles always in order on both channels, `docs/12` section 2.8.2 |
+| 4 | a command written with `cs_n` held low for 0 to 4 `clk` edges after the rise of `wr_n` and the data held for 0 to 4 edges | the write is taken at every `cs_n` hold, with the right data from 3 edges of data hold, `docs/12` section 2.10 |
+| 5 | a full-scale phrase on one voice and on four: `snd` against `snd_mix` at every clock | `snd` always equal to the limited value of `snd_mix`; `snd_mix` within 12 bits with one voice, beyond with four, `docs/12` section 2.9.3 |
+
+`tb_edge6258.cpp` with the wrapper `rm_edge6258.sv` (the `rmMSM6258` shell, CPU version, default parameters): the START
+command written with the same holds of `cs_n` and of the data; `PLAYM` has to rise at every `cs_n` hold, with the
+right data from 3 edges of data hold (`docs/12` section 1.5.1).
+

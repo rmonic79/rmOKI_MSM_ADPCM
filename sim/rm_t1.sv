@@ -159,7 +159,7 @@ module rm_t1
     rmMSM6295 #(.P_VER_TAPS(1)) u6295 (
         .clk, .cen, .rst, .ss(d_ss), .ibus_in(d_ibus_in), .ibus_out(d_ibus_out), .ibus_oe(d_ibus_oe),
         .cs_n(d_cs_n), .wr_n(d_wr_n), .rd_n(d_rd_n), .res_pin(d_res_pin),
-        .rom_addr(d_rom_addr), .rom_data(d_rom_data), .rom_ok(d_rom_ok), .snd(d_snd), .snd_sample(d_snd_sample),
+        .rom_addr(d_rom_addr), .rom_data(d_rom_data), .rom_ok(d_rom_ok), .snd(d_snd), .snd_mix(), .snd_sample(d_snd_sample),
         .ss_addr(d_ss_addr[u6295.SS_AW-1:0]), .ss_wdata(d_ss_wdata), .ss_we(d_ss_we), .ss_rdata(d_ss_rdata),
         .tap_pred(), .tap_idx(), .tap_scur(), .tap_nib(d_tap_nib), .tap_stb(d_tap_stb));
     assign d_ss_words = u6295.SS_WORDS; assign d_ssw = u6295.SSW;
